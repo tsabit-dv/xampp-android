@@ -77,3 +77,16 @@ C. Lighter stack: PHP built-in server (php -S) instead of Apache + MariaDB. Easi
 - Triggered by: start failures, a daemon exiting unexpectedly (watcher thread), uncaught exceptions (XamppApp),
   and the "Save log to Download" button. Report = device info, runtime file checks, `httpd -v/-t`,
   `mariadbd --version`, `php -v`, tails of all logs, httpd.conf and my.cnf.
+
+## Findings on the Infinix NOTE 50 Pro (Android 16, XOS), 2026-12-11
+- Everything runs on-device: Apache 2.4.72, PHP 8.5.13, MariaDB 13.1.2, phpMyAdmin (login root / empty password).
+- Phantom process killer: `dumpsys activity settings` shows `max_phantom_processes=8` (AOSP default 32).
+  system_server logged `am_kill ... httpd/mariadbd "Trimming phantom processes"` when the app returned to the
+  foreground. Fix in app: Apache capped at 1 parent + 5 workers (+1 mariadbd = 7). Verified: 3 background/foreground
+  cycles + 60 parallel requests, no am_kill.
+- App freeze: when the app is in the background the whole process (and Apache/MariaDB) is frozen by the XOS power
+  manager. A request to :8080 times out in the background and returns 200 in the foreground; the in-app monitor logs
+  `monitor gap Ns`. Not the AOSP cached-apps freezer (app is not on the deviceidle whitelist, bucket 5).
+  Open: whitelist the app (deviceidle / XOS Phone Master) and re-test with the background-request test.
+- Debug build is debuggable: `adb shell run-as com.codeclou.xampp cat files/logs/app.log` reads the event log.
+- Process.destroy() is SIGKILL on Android; daemons are stopped with SIGTERM via their pid files.

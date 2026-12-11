@@ -42,18 +42,19 @@ Mutex file:$p/var/run/apache2 default
 # libphp.so is not thread safe, so prefork is required (the stock config uses worker).
 LoadModule mpm_prefork_module libexec/apache2/mod_mpm_prefork.so
 <IfModule mpm_prefork_module>
-    # A phpMyAdmin page fires dozens of parallel asset requests and prefork only grows its pool
-    # slowly, so start with enough workers instead of letting requests queue.
-    StartServers 4
-    MinSpareServers 4
-    MaxSpareServers 8
-    MaxRequestWorkers 16
+    # Android's phantom-process killer ("Trimming phantom processes") SIGKILLs every native child of
+    # the app once the device-wide limit is exceeded, and this Infinix has max_phantom_processes=8.
+    # Budget: 1 mariadbd + 1 httpd parent + at most 5 workers = 7, one spare for short-lived helpers.
+    StartServers 2
+    MinSpareServers 2
+    MaxSpareServers 3
+    MaxRequestWorkers 5
     MaxConnectionsPerChild 1000
 </IfModule>
 
 KeepAlive On
 MaxKeepAliveRequests 200
-KeepAliveTimeout 3
+KeepAliveTimeout 1
 HostnameLookups Off
 EnableSendfile Off
 
