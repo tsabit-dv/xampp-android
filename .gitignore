@@ -1,0 +1,6 @@
+termux-packages/
+build/
+.gradle/
+local.properties
+*.jks
+*.keystore

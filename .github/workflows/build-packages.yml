@@ -1,0 +1,67 @@
+name: build-packages
+
+# Cross-builds apache2, php, mariadb and phpmyadmin with our own Android
+# package prefix, using the upstream termux-packages build system.
+on:
+  workflow_dispatch:
+    inputs:
+      app_package:
+        description: Android package name baked into every binary
+        default: com.codeclou.xampp
+      termux_ref:
+        description: termux-packages branch/tag/sha to build from
+        default: master
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, pkg: apache2 }
+          - { arch: aarch64, pkg: php }
+          - { arch: aarch64, pkg: mariadb }
+          - { arch: aarch64, pkg: phpmyadmin }
+          - { arch: x86_64, pkg: apache2 }
+          - { arch: x86_64, pkg: php }
+          - { arch: x86_64, pkg: mariadb }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Fetch termux-packages
+        run: |
+          git clone --filter=blob:none https://github.com/termux/termux-packages.git termux-packages
+          git -C termux-packages checkout "${{ inputs.termux_ref }}"
+
+      - name: Patch package name
+        run: scripts/patch-termux-props.sh termux-packages "${{ inputs.app_package }}"
+
+      # The stock image has the com.termux prefix baked in, so rebuild it
+      # from the patched properties.sh.
+      - name: Build builder image
+        working-directory: termux-packages/scripts
+        run: docker build -t xampp-package-builder .
+
+      # No -I: dependencies must be built from source because the upstream
+      # repo only serves packages for the com.termux prefix.
+      - name: Build ${{ matrix.pkg }} (${{ matrix.arch }})
+        working-directory: termux-packages
+        env:
+          TERMUX_BUILDER_IMAGE_NAME: xampp-package-builder
+        run: ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.arch }}" "${{ matrix.pkg }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debs-${{ matrix.arch }}-${{ matrix.pkg }}
+          path: termux-packages/output/*.deb
+          if-no-files-found: warn
+          retention-days: 14
