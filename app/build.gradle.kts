@@ -13,8 +13,8 @@ android {
         // Deliberately 28: from targetSdk 29 Android forbids exec() of files in the app's
         // data dir (W^X), which is how httpd/mariadbd/php are launched. Sideload only.
         targetSdk = 28
-        versionCode = 7
-        versionName = "0.2.0"
+        versionCode = 8
+        versionName = "0.3.0"
 
         ndk { abiFilters += "arm64-v8a" }
     }

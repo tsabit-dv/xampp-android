@@ -66,6 +66,51 @@ object Stack {
         }
     }
 
+    // ---- per-service control (dashboard buttons) ---------------------------------------
+
+    fun startApacheOnly(context: Context) = runOnWorker(context) {
+        ensureReady(it)
+        startMonitor()
+        startApache()
+        if (apache == State.RUNNING) message = ""
+    }
+
+    fun startDatabaseOnly(context: Context) = runOnWorker(context) {
+        ensureReady(it)
+        startMonitor()
+        startDatabase()
+        if (database == State.RUNNING) message = ""
+    }
+
+    fun stopApacheOnly() {
+        event("stop Apache only requested")
+        runOnWorker(null) { stopApache(); stopServiceIfIdle() }
+    }
+
+    fun stopDatabaseOnly() {
+        event("stop MariaDB only requested")
+        runOnWorker(null) { stopDatabase(); stopServiceIfIdle() }
+    }
+
+    private fun runOnWorker(context: Context?, block: (Context) -> Unit) {
+        context?.applicationContext?.let { appContext = it }
+        worker.execute {
+            try {
+                block(appContext ?: return@execute)
+            } catch (e: Exception) {
+                fail("Operation failed: ${e.message}", e)
+            }
+        }
+    }
+
+    private fun stopServiceIfIdle() {
+        if (apache == State.STOPPED && database == State.STOPPED) {
+            monitorRunning = false
+            message = ""
+            appContext?.let { StackService.stop(it) }
+        }
+    }
+
     // ---- install ---------------------------------------------------------------------
 
     private fun ensureReady(context: Context) {

@@ -8,9 +8,10 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.view.Menu
-import android.view.MenuItem
+import android.graphics.Color
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
@@ -24,6 +25,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -76,8 +78,12 @@ class WebActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityWebBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        setSupportActionBar(binding.toolbar)
-        title = "phpMyAdmin"
+        // Clean, chrome-free page: no action bar, light system bars, one floating menu button.
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        setupFloatingMenu()
         // A frozen app cannot serve requests, and a screen-off freeze would interrupt long imports.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -202,23 +208,80 @@ class WebActivity : AppCompatActivity() {
         if (pageShown && binding.web.canGoBack()) binding.web.goBack() else super.onBackPressed()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, ID_RELOAD, 0, "Reload").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, ID_PMA, 1, "phpMyAdmin").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, ID_HOME, 2, "localhost:8080").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, ID_BROWSER, 3, "Open in browser").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        return true
+    // ---- floating menu button ----------------------------------------------------------
+
+    private fun showMenu() {
+        PopupMenu(this, binding.fab).apply {
+            menu.add(0, ID_RELOAD, 0, "Reload")
+            menu.add(0, ID_PMA, 1, "phpMyAdmin")
+            menu.add(0, ID_HOME, 2, "localhost:8080")
+            menu.add(0, ID_BROWSER, 3, "Open in browser")
+            menu.add(0, ID_CLOSE, 4, "Back to dashboard")
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    ID_RELOAD -> if (pageShown) binding.web.reload()
+                    ID_PMA -> if (pageShown) binding.web.loadUrl(DEFAULT_URL)
+                    ID_HOME -> if (pageShown) binding.web.loadUrl("http://localhost:${Paths.HTTP_PORT}/")
+                    ID_BROWSER -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(binding.web.url ?: DEFAULT_URL)))
+                    ID_CLOSE -> finish()
+                }
+                true
+            }
+        }.show()
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-            ID_RELOAD -> if (pageShown) binding.web.reload()
-            ID_PMA -> if (pageShown) binding.web.loadUrl(DEFAULT_URL)
-            ID_HOME -> if (pageShown) binding.web.loadUrl("http://localhost:${Paths.HTTP_PORT}/")
-            ID_BROWSER -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(binding.web.url ?: DEFAULT_URL)))
-            else -> return super.onOptionsItemSelected(item)
+    /**
+     * The 3-dot button floats over the page. It can be dragged (so it never hides a phpMyAdmin
+     * control for good), snaps to the nearest side and remembers where it was left.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupFloatingMenu() {
+        val fab = binding.fab
+        val prefs = getSharedPreferences("ui", MODE_PRIVATE)
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val margin = 12 * resources.displayMetrics.density
+        var downX = 0f; var downY = 0f; var startX = 0f; var startY = 0f; var dragging = false
+
+        fab.setOnClickListener { showMenu() }
+        fab.setOnTouchListener { v, e ->
+            val parent = v.parent as View
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = v.x; startY = v.y; dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!dragging && Math.hypot(dx.toDouble(), dy.toDouble()) > slop) dragging = true
+                    if (dragging) {
+                        v.x = (startX + dx).coerceIn(0f, (parent.width - v.width).toFloat())
+                        v.y = (startY + dy).coerceIn(0f, (parent.height - v.height).toFloat())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        val right = v.x + v.width / 2f > parent.width / 2f
+                        val targetX = if (right) parent.width - v.width - margin else margin
+                        v.animate().x(targetX).setDuration(150).start()
+                        prefs.edit().putBoolean("fab_right", right)
+                            .putFloat("fab_y", v.y / (parent.height - v.height).coerceAtLeast(1)).apply()
+                    } else {
+                        v.performClick()
+                    }
+                    true
+                }
+                else -> false
+            }
         }
-        return true
+        fab.post {
+            if (!prefs.contains("fab_y")) return@post
+            val parent = fab.parent as View
+            val right = prefs.getBoolean("fab_right", true)
+            fab.x = if (right) parent.width - fab.width - margin else margin
+            fab.y = prefs.getFloat("fab_y", 0f).coerceIn(0f, 1f) * (parent.height - fab.height)
+        }
     }
 
     companion object {
@@ -228,5 +291,6 @@ class WebActivity : AppCompatActivity() {
         private const val ID_PMA = 2
         private const val ID_HOME = 3
         private const val ID_BROWSER = 4
+        private const val ID_CLOSE = 5
     }
 }

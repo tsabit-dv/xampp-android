@@ -47,6 +47,11 @@ class StackService : Service() {
                     stopSelf()
                 }
             }
+            ACTION_ENSURE -> {
+                // Keep the process alive for a single-service start from the dashboard.
+                startForeground(NOTIFICATION_ID, notification("Running"))
+                acquireWakeLock()
+            }
             else -> {
                 startForeground(NOTIFICATION_ID, notification("Starting…"))
                 acquireWakeLock()
@@ -85,23 +90,31 @@ class StackService : Service() {
             this, 1, Intent(this, StackService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT
         )
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Apache + MariaDB")
+            .setSmallIcon(R.drawable.ic_stat_x)
+            .setContentTitle("XAMPP is running")
             .setContentText(text)
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
             .setOngoing(true)
+            .setColor(0xFFFB7A24.toInt())
             .build()
     }
 
     companion object {
         const val ACTION_START = "com.codeclou.xampp.START"
         const val ACTION_STOP = "com.codeclou.xampp.STOP"
+        const val ACTION_ENSURE = "com.codeclou.xampp.ENSURE"
         private const val CHANNEL = "stack"
         private const val NOTIFICATION_ID = 1
 
         fun start(context: Context) {
             val i = Intent(context, StackService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+        }
+
+        /** Foreground + wake lock without starting any daemon. */
+        fun ensure(context: Context) {
+            val i = Intent(context, StackService::class.java).setAction(ACTION_ENSURE)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
         }
 
