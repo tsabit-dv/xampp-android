@@ -1,6 +1,9 @@
 package com.codeclou.xampp
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -8,7 +11,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.codeclou.xampp.databinding.ActivityMainBinding
 
 class MainActivity : AppCompatActivity() {
@@ -35,6 +41,18 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnPhpMyAdmin.setOnClickListener { open("http://localhost:${Paths.HTTP_PORT}/phpmyadmin/") }
         binding.btnLocalhost.setOnClickListener { open("http://localhost:${Paths.HTTP_PORT}/") }
+        binding.btnSaveLog.setOnClickListener {
+            Thread {
+                val where = ErrorLogger.save(applicationContext, "Manual report (user pressed Save log)")
+                runOnUiThread { Toast.makeText(this, "Saved: $where", Toast.LENGTH_LONG).show() }
+            }.start()
+        }
+        // Android 8/9 cannot write to Download without this; Android 10+ does not need it.
+        if (Build.VERSION.SDK_INT < 29 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+        }
         binding.btnBattery.setOnClickListener {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
@@ -65,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvApache.text = label("Apache", Stack.apache)
         binding.tvDb.text = label("MariaDB", Stack.database)
         binding.tvMessage.text = Stack.message
+        binding.tvSaved.text = ErrorLogger.lastSaved.let { if (it.isEmpty()) "" else "Last log: $it" }
 
         binding.progress.visibility = if (Stack.installing) View.VISIBLE else View.GONE
         binding.progress.isIndeterminate = Stack.installProgress < 0

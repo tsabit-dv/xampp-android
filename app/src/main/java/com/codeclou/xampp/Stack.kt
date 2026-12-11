@@ -25,6 +25,7 @@ object Stack {
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "stack-worker") }
     private var apacheProc: Process? = null
     private var dbProc: Process? = null
+    @Volatile private var appContext: Context? = null
 
     val busy get() = installing || apache == State.STARTING || database == State.STARTING ||
         apache == State.STOPPING || database == State.STOPPING
@@ -32,6 +33,7 @@ object Stack {
 
     fun startAll(context: Context) {
         val app = context.applicationContext
+        appContext = app
         worker.execute {
             try {
                 ensureReady(app)
@@ -91,10 +93,12 @@ object Stack {
         val ok = waitFor(90_000, proc) { File(Paths.SOCKET).exists() && isPortOpen(Paths.DB_PORT) }
         if (ok) {
             database = State.RUNNING
+            watch("MariaDB", proc, { database == State.RUNNING && dbProc === proc }) { database = State.ERROR }
         } else {
             database = State.ERROR
             message = "MariaDB did not start. " + lastLines(Paths.DB_ERROR_LOG, 6)
             proc.destroyForcibly()
+            reportError(message)
         }
     }
 
@@ -140,10 +144,12 @@ object Stack {
         apacheProc = proc
         if (waitFor(20_000, proc) { isPortOpen(Paths.HTTP_PORT) }) {
             apache = State.RUNNING
+            watch("Apache", proc, { apache == State.RUNNING && apacheProc === proc }) { apache = State.ERROR }
         } else {
             apache = State.ERROR
             message = "Apache did not start. " + lastLines(Paths.APACHE_ERROR_LOG, 6)
             proc.destroyForcibly()
+            reportError(message)
         }
     }
 
@@ -207,6 +213,25 @@ object Stack {
             File(Paths.APP_LOG).appendText("${java.util.Date()} $msg\n${e.stackTraceToString()}\n")
         } catch (_: Exception) {
         }
+        reportError(msg, e)
+    }
+
+    /** Writes a diagnostic report to Download and appends its location to [message]. */
+    private fun reportError(reason: String, e: Throwable? = null) {
+        val ctx = appContext ?: return
+        val where = ErrorLogger.save(ctx, reason.lineSequence().first(), e)
+        message = "$reason\nLog saved: $where"
+    }
+
+    /** Flags an unexpected daemon exit: only fires while the daemon is still supposed to run. */
+    private fun watch(name: String, proc: Process, stillExpected: () -> Boolean, markDead: () -> Unit) {
+        Thread {
+            val code = proc.waitFor()
+            if (stillExpected()) {
+                markDead()
+                reportError("$name stopped unexpectedly (exit code $code)")
+            }
+        }.apply { isDaemon = true; this.name = "watch-$name" }.start()
     }
 
     fun lastLines(path: String, n: Int): String {

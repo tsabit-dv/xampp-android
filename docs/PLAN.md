@@ -70,3 +70,10 @@ C. Lighter stack: PHP built-in server (php -S) instead of Apache + MariaDB. Easi
 - Verified on the JVM: TarExtractorTest extracts the real rootfs and matches all 7445 manifest entries.
 - NOT verified on a device: httpd/mariadbd/php actually starting, mariadb-install-db, phpMyAdmin login.
 - Apache listens on 127.0.0.1:8080 only; root has an empty password (XAMPP default).
+
+## Error reports (2026-12-11)
+- `ErrorLogger` writes `xampp-log-<yyyyMMdd-HHmmss>.txt` to the public Download folder (MediaStore on Android 10+,
+  direct write + WRITE_EXTERNAL_STORAGE on Android 8/9) and a copy to files/logs.
+- Triggered by: start failures, a daemon exiting unexpectedly (watcher thread), uncaught exceptions (XamppApp),
+  and the "Save log to Download" button. Report = device info, runtime file checks, `httpd -v/-t`,
+  `mariadbd --version`, `php -v`, tails of all logs, httpd.conf and my.cnf.
