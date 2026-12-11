@@ -58,10 +58,19 @@ jobs:
           TERMUX_BUILDER_IMAGE_NAME: xampp-package-builder
         run: ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.arch }}" "${{ matrix.pkg }}"
 
+      # Debian epoch versions put a ':' in file names, which upload-artifact
+      # rejects, so ship a tarball instead.
+      - name: Pack debs
+        if: always()
+        run: |
+          mkdir -p dist
+          tar -C termux-packages/output -cf "dist/debs-${{ matrix.arch }}-${{ matrix.pkg }}.tar" . || true
+          ls -la dist
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: debs-${{ matrix.arch }}-${{ matrix.pkg }}
-          path: termux-packages/output/*.deb
+          path: dist/*.tar
           if-no-files-found: warn
           retention-days: 14
