@@ -20,13 +20,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: aarch64, pkg: apache2 }
-          - { arch: aarch64, pkg: php }
-          - { arch: aarch64, pkg: mariadb }
-          - { arch: aarch64, pkg: phpmyadmin }
-          - { arch: x86_64, pkg: apache2 }
-          - { arch: x86_64, pkg: php }
-          - { arch: x86_64, pkg: mariadb }
+          - { arch: aarch64, name: apache2, pkg: apache2 }
+          - { arch: aarch64, name: php, pkg: php }
+          - { arch: aarch64, name: mariadb, pkg: mariadb }
+          - { arch: aarch64, name: phpmyadmin, pkg: phpmyadmin }
+          # shell + core utilities that mariadb-install-db and friends call
+          - { arch: aarch64, name: base, pkg: "dash coreutils sed findutils inetutils grep" }
+          - { arch: x86_64, name: apache2, pkg: apache2 }
+          - { arch: x86_64, name: php, pkg: php }
+          - { arch: x86_64, name: mariadb, pkg: mariadb }
+          - { arch: x86_64, name: base, pkg: "dash coreutils sed findutils inetutils grep" }
     steps:
       - uses: actions/checkout@v4
 
@@ -52,11 +55,11 @@ jobs:
 
       # No -I: dependencies must be built from source because the upstream
       # repo only serves packages for the com.termux prefix.
-      - name: Build ${{ matrix.pkg }} (${{ matrix.arch }})
+      - name: Build ${{ matrix.name }} (${{ matrix.arch }})
         working-directory: termux-packages
         env:
           TERMUX_BUILDER_IMAGE_NAME: xampp-package-builder
-        run: ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.arch }}" "${{ matrix.pkg }}"
+        run: ./scripts/run-docker.sh ./build-package.sh -a "${{ matrix.arch }}" ${{ matrix.pkg }}
 
       # Debian epoch versions put a ':' in file names, which upload-artifact
       # rejects, so ship a tarball instead.
@@ -64,13 +67,13 @@ jobs:
         if: always()
         run: |
           mkdir -p dist
-          tar -C termux-packages/output -cf "dist/debs-${{ matrix.arch }}-${{ matrix.pkg }}.tar" . || true
+          tar -C termux-packages/output -cf "dist/debs-${{ matrix.arch }}-${{ matrix.name }}.tar" . || true
           ls -la dist
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: debs-${{ matrix.arch }}-${{ matrix.pkg }}
+          name: debs-${{ matrix.arch }}-${{ matrix.name }}
           path: dist/*.tar
           if-no-files-found: warn
           retention-days: 14

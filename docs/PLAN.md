@@ -38,3 +38,21 @@ C. Lighter stack: PHP built-in server (php -S) instead of Apache + MariaDB. Easi
 - Emulators: x86_64 only; NO physical device connected right now (adb devices empty)
 - Mac is x86_64 (Intel) -> arm64 builds run under cross toolchain / emulation, slower
 - Free disk: ~9.6 GB of 466 GB (98% full)  <-- BLOCKER for option A/B (needs tens of GB)
+
+## Status 2026-12-11
+- Decision: option A via GitHub Actions (public repo tsabit-dv/xampp-android), package `com.codeclou.xampp`,
+  prefix /data/data/com.codeclou.xampp/files/usr.
+- Run #2 (48714517686): apache2, php, mariadb, phpmyadmin built for aarch64 + x86_64 (all green, ~40 min).
+  Verified: httpd is ELF aarch64, 0 refs to com.termux, prefix baked in.
+- Upload quirk: debs have ':' in names (epoch) -> workflow tars them before upload-artifact.
+- Runtime closure (scripts/resolve_closure.py, aarch64): 45 packages, ~505 MB installed
+  (mariadb 198, libicu 44, apache2 33, php 82, php-apache 24, phpmyadmin 72). Needs trimming/strip.
+- Gap found: mariadb scripts use usr/bin/sh + hostname, sed, find, cat, dirname, uname, chown.
+  Not in the closure -> added `base` job (dash coreutils sed findutils inetutils grep) to the workflow.
+
+## Next
+1. Re-run workflow with `base`; merge closure + base into one rootfs archive per ABI (strip binaries, drop
+   mariadb test/extra tools, drop headers/static libs).
+2. Android app (Kotlin, XML views, targetSdk 28): extract rootfs on first run, ForegroundService runs
+   httpd (port 8080) and mariadbd (3306/socket), first-run mariadb-install-db, generate httpd.conf/php.ini/my.cnf.
+3. Test on x86_64 emulator, then arm64 phone.
