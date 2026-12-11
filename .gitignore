@@ -1,6 +1,9 @@
 termux-packages/
-build/
+work/
 .gradle/
 local.properties
 *.jks
 *.keystore
+app/build/
+app/src/main/assets/rootfs-*.tar.gz
+*.apk

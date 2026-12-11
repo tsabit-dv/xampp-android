@@ -1,0 +1,92 @@
+package com.codeclou.xampp
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+
+/** Keeps the process alive (foreground + partial wake lock) while the daemons run. */
+class StackService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                Stack.stopAll {
+                    releaseWakeLock()
+                    stopForeground(true)
+                    stopSelf()
+                }
+            }
+            else -> {
+                startForeground(NOTIFICATION_ID, notification("Starting…"))
+                acquireWakeLock()
+                Stack.startAll(applicationContext)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "xampp:stack").apply { acquire() }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
+    }
+
+    private fun notification(text: String): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Web stack", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT)
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, StackService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Apache + MariaDB")
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        const val ACTION_START = "com.codeclou.xampp.START"
+        const val ACTION_STOP = "com.codeclou.xampp.STOP"
+        private const val CHANNEL = "stack"
+        private const val NOTIFICATION_ID = 1
+
+        fun start(context: Context) {
+            val i = Intent(context, StackService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+        }
+
+        fun stop(context: Context) {
+            context.startService(Intent(context, StackService::class.java).setAction(ACTION_STOP))
+        }
+    }
+}

@@ -56,3 +56,17 @@ C. Lighter stack: PHP built-in server (php -S) instead of Apache + MariaDB. Easi
 2. Android app (Kotlin, XML views, targetSdk 28): extract rootfs on first run, ForegroundService runs
    httpd (port 8080) and mariadbd (3306/socket), first-run mariadb-install-db, generate httpd.conf/php.ini/my.cnf.
 3. Test on x86_64 emulator, then arm64 phone.
+
+## Status 2026-12-11 (later) — app scaffolded and built
+- Gradle project at repo root (AGP 8.9.1, Kotlin 2.0.21, Gradle 9.3.1, same combo as cek-imei-hp), module `:app`,
+  applicationId com.codeclou.xampp, minSdk 26, targetSdk 28, arm64-v8a only. `./gradlew assembleDebug`
+  -> app/build/outputs/apk/debug/app-debug.apk (118 MB, rootfs is an asset).
+- Working files (debs, rootfs tarball, manifest) live in `work/` (gitignored). To refresh the asset:
+  `python3 scripts/build_rootfs.py --abi arm64-v8a --termux-arch aarch64 --debs work/debs --out work/rootfs-arm64-v8a.tar.gz`
+  then copy it to app/src/main/assets/.
+- Code: Paths (baked prefix constants), RootfsInstaller + TarExtractor (own tar reader), ConfigWriter
+  (httpd.conf with prefork + libphp, php.ini, my.cnf, phpMyAdmin config), Stack (daemon supervisor),
+  StackService (foreground + wake lock), MainActivity.
+- Verified on the JVM: TarExtractorTest extracts the real rootfs and matches all 7445 manifest entries.
+- NOT verified on a device: httpd/mariadbd/php actually starting, mariadb-install-db, phpMyAdmin login.
+- Apache listens on 127.0.0.1:8080 only; root has an empty password (XAMPP default).
