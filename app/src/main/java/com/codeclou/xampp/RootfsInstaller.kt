@@ -25,11 +25,8 @@ class RootfsInstaller(private val context: Context) {
         return "rootfs-$abi.bin"
     }
 
-    private fun currentVersion(): String {
-        @Suppress("DEPRECATION")
-        val code = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
-        return "${assetName()}:$code"
-    }
+    // Bump only when the bundled rootfs changes; app version bumps must not force a re-extract.
+    private fun currentVersion(): String = "${assetName()}:$ROOTFS_REV"
 
     fun isInstalled(): Boolean =
         markerFile.isFile && markerFile.readText() == currentVersion() &&
@@ -84,6 +81,8 @@ class RootfsInstaller(private val context: Context) {
     }
 
     companion object {
+        private const val ROOTFS_REV = 1
+
         /** Recursive delete that never follows symlinks. */
         fun deleteTree(root: File) {
             val p = root.toPath()

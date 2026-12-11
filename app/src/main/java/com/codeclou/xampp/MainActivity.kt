@@ -33,7 +33,9 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.tvInfo.text = "Document root: ${Paths.HTDOCS}\nApache: http://localhost:${Paths.HTTP_PORT}  (loopback only)\n" +
+        @Suppress("DEPRECATION")
+        val ver = packageManager.getPackageInfo(packageName, 0).let { "v${it.versionName} (build ${it.versionCode})" }
+        binding.tvInfo.text = "App $ver\nDocument root: ${Paths.HTDOCS}\nApache: http://localhost:${Paths.HTTP_PORT}  (loopback only)\n" +
             "MariaDB: 127.0.0.1:${Paths.DB_PORT}, user root, empty password"
 
         binding.btnToggle.setOnClickListener {
