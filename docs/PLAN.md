@@ -90,3 +90,12 @@ C. Lighter stack: PHP built-in server (php -S) instead of Apache + MariaDB. Easi
   Open: whitelist the app (deviceidle / XOS Phone Master) and re-test with the background-request test.
 - Debug build is debuggable: `adb shell run-as com.codeclou.xampp cat files/logs/app.log` reads the event log.
 - Process.destroy() is SIGKILL on Android; daemons are stopped with SIGTERM via their pid files.
+
+## In-app browser (v0.2.0, 2026-12-11)
+- Hiber (Transsion) freezes the whole app uid in the background; whitelisting in deviceidle did not help. The app now
+  ships `WebActivity` (WebView) so phpMyAdmin is used with the app in the foreground (FLAG_KEEP_SCREEN_ON).
+  Needs `usesCleartextTraffic` because targetSdk 28 blocks plain http by default.
+- Verified on the Infinix: login root/empty, dashboard (MariaDB 13.1.2 via UNIX socket), SQL tab,
+  `CREATE DATABASE` executed from the SQL tab and seen by an independent mariadb client.
+- Known limits: phpMyAdmin export is a POST download (DownloadManager cannot replay it); import via file chooser is
+  supported but untested; servers still freeze when the user leaves the app.

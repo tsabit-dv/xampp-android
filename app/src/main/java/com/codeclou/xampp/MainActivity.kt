@@ -43,8 +43,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnToggle.setOnClickListener {
             if (Stack.anyRunning || Stack.busy) StackService.stop(this) else StackService.start(this)
         }
-        binding.btnPhpMyAdmin.setOnClickListener { open("http://localhost:${Paths.HTTP_PORT}/phpmyadmin/") }
-        binding.btnLocalhost.setOnClickListener { open("http://localhost:${Paths.HTTP_PORT}/") }
+        binding.btnPhpMyAdmin.setOnClickListener { openInApp(WebActivity.DEFAULT_URL) }
+        binding.btnLocalhost.setOnClickListener { openInApp("http://localhost:${Paths.HTTP_PORT}/") }
         binding.btnSaveLog.setOnClickListener {
             Thread {
                 val where = ErrorLogger.save(applicationContext, "Manual report (user pressed Save log)")
@@ -79,8 +79,9 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    private fun open(url: String) {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    /** In-app browser: keeps this app in the foreground so the device does not freeze the servers. */
+    private fun openInApp(url: String) {
+        startActivity(Intent(this, WebActivity::class.java).putExtra(WebActivity.EXTRA_URL, url))
     }
 
     private fun label(name: String, s: State) = "$name: ${s.name.lowercase()}"
@@ -97,8 +98,6 @@ class MainActivity : AppCompatActivity() {
 
         val running = Stack.anyRunning || Stack.busy
         binding.btnToggle.text = if (running) "Stop" else "Start"
-        binding.btnPhpMyAdmin.isEnabled = Stack.apache == State.RUNNING
-        binding.btnLocalhost.isEnabled = Stack.apache == State.RUNNING
 
         binding.tvLog.text = listOf(
             "— apache error_log —" to Paths.APACHE_ERROR_LOG,
