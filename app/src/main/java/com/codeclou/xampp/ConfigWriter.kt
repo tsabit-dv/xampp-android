@@ -142,7 +142,7 @@ socket=${Paths.SOCKET}
 port=${Paths.DB_PORT}
 
 [mysqld]
-basedir=${Paths.PREFIX}
+# no basedir= here: mariadb-install-db reads this group and would mis-join the path
 datadir=${Paths.MYSQL_DATA}
 socket=${Paths.SOCKET}
 port=${Paths.DB_PORT}

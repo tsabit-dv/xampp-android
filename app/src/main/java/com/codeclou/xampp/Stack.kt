@@ -107,9 +107,11 @@ object Stack {
         val cmd = listOf(
             "${Paths.PREFIX}/bin/mariadb-install-db",
             "--defaults-file=${Paths.MY_CNF}",
-            "--basedir=${Paths.PREFIX}",
+            // No --basedir: the Termux-patched script glues it in front of an absolute mysqld
+            // path ("$basedir//data/data/..."); without it the script uses its baked-in paths.
             "--datadir=${Paths.MYSQL_DATA}",
             "--auth-root-authentication-method=normal",
+            "--skip-test-db",
         )
         val proc = spawn("install-db", cmd)
         if (!proc.waitFor(10, TimeUnit.MINUTES)) {
