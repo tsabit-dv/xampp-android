@@ -12,7 +12,7 @@ import java.nio.file.LinkOption
 import java.util.zip.GZIPInputStream
 
 /**
- * Unpacks assets/rootfs-<abi>.tar.gz (a tarball whose top entry is `usr/`) into
+ * Unpacks assets/rootfs-<abi>.bin (gzip tar) (a tarball whose top entry is `usr/`) into
  * [Paths.FILES]. Uses its own small tar reader so the app has no extra dependencies;
  * it understands ustar, GNU long names (L/K) and PAX path records (x).
  */
@@ -22,7 +22,7 @@ class RootfsInstaller(private val context: Context) {
 
     fun assetName(): String? {
         val abi = Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" } ?: return null
-        return "rootfs-$abi.tar.gz"
+        return "rootfs-$abi.bin"
     }
 
     private fun currentVersion(): String {

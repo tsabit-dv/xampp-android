@@ -21,9 +21,9 @@ android {
 
     buildFeatures { viewBinding = true }
 
-    // The rootfs asset is already gzip-compressed; storing it avoids a slow recompress
+    // The rootfs asset (.bin = gzip tar; a .gz name gets unpacked by asset merging) is already compressed; storing it avoids a slow recompress
     // and lets AssetManager report its size for the progress bar.
-    androidResources { noCompress += "gz" }
+    androidResources { noCompress += "bin" }
 
     buildTypes {
         release {
