@@ -42,12 +42,20 @@ Mutex file:$p/var/run/apache2 default
 # libphp.so is not thread safe, so prefork is required (the stock config uses worker).
 LoadModule mpm_prefork_module libexec/apache2/mod_mpm_prefork.so
 <IfModule mpm_prefork_module>
-    StartServers 1
-    MinSpareServers 1
-    MaxSpareServers 2
-    MaxRequestWorkers 8
-    MaxConnectionsPerChild 500
+    # A phpMyAdmin page fires dozens of parallel asset requests and prefork only grows its pool
+    # slowly, so start with enough workers instead of letting requests queue.
+    StartServers 4
+    MinSpareServers 4
+    MaxSpareServers 8
+    MaxRequestWorkers 16
+    MaxConnectionsPerChild 1000
 </IfModule>
+
+KeepAlive On
+MaxKeepAliveRequests 200
+KeepAliveTimeout 3
+HostnameLookups Off
+EnableSendfile Off
 
 LoadModule authn_file_module libexec/apache2/mod_authn_file.so
 LoadModule authn_core_module libexec/apache2/mod_authn_core.so
@@ -94,8 +102,9 @@ DirectoryIndex index.php index.html
 
 ErrorLog "$p/var/log/apache2/error_log"
 LogLevel warn
-LogFormat "%h %l %u %t \"%r\" %>s %b" common
-CustomLog "$p/var/log/apache2/access_log" common
+# %D = time to serve the request in microseconds, to see what is slow in the saved log
+LogFormat "%h %t \"%r\" %>s %b %Dus" timed
+CustomLog "$p/var/log/apache2/access_log" timed
 
 TypesConfig etc/apache2/mime.types
 AddType application/x-compress .Z
@@ -123,6 +132,16 @@ file_uploads = On
 upload_tmp_dir = ${Paths.TMP}
 sys_temp_dir = ${Paths.TMP}
 default_charset = "UTF-8"
+
+realpath_cache_size = 4096K
+realpath_cache_ttl = 600
+
+[opcache]
+opcache.enable = 1
+opcache.memory_consumption = 64
+opcache.interned_strings_buffer = 8
+opcache.max_accelerated_files = 10000
+opcache.revalidate_freq = 10
 
 [Date]
 date.timezone = "$tz"
