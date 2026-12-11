@@ -36,7 +36,9 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         val ver = packageManager.getPackageInfo(packageName, 0).let { "v${it.versionName} (build ${it.versionCode})" }
         binding.tvInfo.text = "App $ver\nDocument root: ${Paths.HTDOCS}\nApache: http://localhost:${Paths.HTTP_PORT}  (loopback only)\n" +
-            "MariaDB: 127.0.0.1:${Paths.DB_PORT}, user root, empty password"
+            "MariaDB: 127.0.0.1:${Paths.DB_PORT}, user root, empty password\n\n" +
+            "If the servers keep dying: Settings > Developer options > \"Disable child process restrictions\" (Android 14+), " +
+            "and set this app's battery usage to Unrestricted."
 
         binding.btnToggle.setOnClickListener {
             if (Stack.anyRunning || Stack.busy) StackService.stop(this) else StackService.start(this)
@@ -67,10 +69,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        Stack.event("activity resumed")
         handler.post(ticker)
     }
 
     override fun onPause() {
+        Stack.event("activity paused")
         handler.removeCallbacks(ticker)
         super.onPause()
     }

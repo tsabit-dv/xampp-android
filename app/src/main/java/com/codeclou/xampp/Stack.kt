@@ -1,6 +1,9 @@
 package com.codeclou.xampp
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.PowerManager
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
@@ -37,6 +40,7 @@ object Stack {
         worker.execute {
             try {
                 ensureReady(app)
+                startMonitor()
                 startDatabase()
                 startApache()
                 message = if (apache == State.RUNNING && database == State.RUNNING) "Ready" else message
@@ -48,6 +52,7 @@ object Stack {
 
     fun stopAll(onDone: () -> Unit = {}) {
         event("stopAll requested")
+        monitorRunning = false
         worker.execute {
             try {
                 stopApache()
@@ -96,7 +101,8 @@ object Stack {
         if (ok) {
             database = State.RUNNING
             event("MariaDB ready")
-            watch("MariaDB", proc, { database == State.RUNNING && dbProc === proc }) { database = State.ERROR }
+            logProc("MariaDB", Paths.mariadbPid)
+            watch("MariaDB", proc) { database == State.RUNNING && dbProc === proc }
         } else {
             database = State.ERROR
             message = "MariaDB did not start. " + lastLines(Paths.DB_ERROR_LOG, 6)
@@ -139,8 +145,17 @@ object Stack {
     // ---- Apache ----------------------------------------------------------------------
 
     private fun startApache() {
-        if (apache == State.RUNNING || isPortOpen(Paths.HTTP_PORT)) {
-            apache = State.RUNNING
+        if (isPortOpen(Paths.HTTP_PORT)) {
+            if (parentAlive(Paths.httpdPid, "httpd")) {
+                apache = State.RUNNING
+                return
+            }
+            // Workers outlived a killed parent and still hold the listening socket.
+            event("port ${Paths.HTTP_PORT} held by orphaned httpd workers, cleaning up")
+            killStrayHttpd()
+            var i = 0
+            while (isPortOpen(Paths.HTTP_PORT) && i++ < 20) Thread.sleep(250)
+        } else if (apache == State.RUNNING) {
             return
         }
         apache = State.STARTING
@@ -151,7 +166,8 @@ object Stack {
         if (waitFor(20_000, proc) { isPortOpen(Paths.HTTP_PORT) }) {
             apache = State.RUNNING
             event("Apache ready")
-            watch("Apache", proc, { apache == State.RUNNING && apacheProc === proc }) { apache = State.ERROR }
+            logProc("Apache", Paths.httpdPid)
+            watch("Apache", proc) { apache == State.RUNNING && apacheProc === proc }
         } else {
             apache = State.ERROR
             message = "Apache did not start. " + lastLines(Paths.APACHE_ERROR_LOG, 6)
@@ -164,6 +180,7 @@ object Stack {
         if (apache == State.STOPPED) return
         apache = State.STOPPING
         terminate("Apache", apacheProc, Paths.httpdPid, 15)
+        killStrayHttpd()
         apacheProc = null
         apache = State.STOPPED
     }
@@ -262,17 +279,123 @@ object Stack {
         message = "$reason\nLog saved: $where"
     }
 
-    /** Flags an unexpected daemon exit: only fires while the daemon is still supposed to run. */
-    private fun watch(name: String, proc: Process, stillExpected: () -> Boolean, markDead: () -> Unit) {
+    /** Reports when a daemon we started exits while it is still supposed to be running. */
+    private fun watch(name: String, proc: Process, stillExpected: () -> Boolean) {
         Thread {
             val code = proc.waitFor()
             val unexpected = stillExpected()
             event("$name process exited code=$code unexpected=$unexpected")
-            if (unexpected) {
-                markDead()
-                reportError("$name stopped unexpectedly (exit code $code)")
-            }
+            if (unexpected) onUnexpectedDeath(name, "exit code $code")
         }.apply { isDaemon = true; this.name = "watch-$name" }.start()
+    }
+
+    private val restarts = HashMap<String, MutableList<Long>>()
+
+    /** Called from the process watcher and the pid monitor; only the first caller acts. */
+    private fun onUnexpectedDeath(name: String, how: String) {
+        synchronized(this) {
+            val current = if (name == "MariaDB") database else apache
+            if (current != State.RUNNING) return
+            if (name == "MariaDB") database = State.ERROR else apache = State.ERROR
+        }
+        event("$name died unexpectedly ($how)")
+        reportError("$name stopped unexpectedly ($how)")
+        scheduleRestart(name)
+    }
+
+    /** The system kills our daemons now and then; bring them back, but not in a tight loop. */
+    private fun scheduleRestart(name: String) {
+        val now = System.currentTimeMillis()
+        val history = restarts.getOrPut(name) { mutableListOf() }
+        history.removeAll { now - it > 10 * 60_000 }
+        if (history.size >= 3) {
+            event("giving up auto-restart of $name (3 deaths in 10 min)")
+            message += "\n$name keeps getting killed; auto-restart stopped."
+            return
+        }
+        history += now
+        worker.execute {
+            event("auto-restart $name")
+            try {
+                if (name == "MariaDB") {
+                    database = State.STOPPED
+                    startDatabase()
+                } else {
+                    killStrayHttpd()
+                    apache = State.STOPPED
+                    startApache()
+                }
+                if (apache == State.RUNNING && database == State.RUNNING) message = "Ready (restarted $name)"
+            } catch (e: Exception) {
+                fail("Restart of $name failed: ${e.message}", e)
+            }
+        }
+    }
+
+    // ---- monitoring --------------------------------------------------------------------
+
+    @Volatile private var monitorRunning = false
+
+    /**
+     * Every 5 s: check the daemons' pid files (gives the real time of death even if the app was
+     * frozen and the waitFor threads woke late) and log a heartbeat with the app's importance, so
+     * a saved report shows what the system was doing around a kill.
+     */
+    private fun startMonitor() {
+        if (monitorRunning) return
+        monitorRunning = true
+        Thread {
+            var last = SystemClock.elapsedRealtime()
+            var tick = 0
+            while (monitorRunning) {
+                Thread.sleep(5_000)
+                val nowMs = SystemClock.elapsedRealtime()
+                if (nowMs - last > 15_000) event("monitor gap ${(nowMs - last) / 1000}s (process was suspended/frozen?)")
+                last = nowMs
+                if (database == State.RUNNING && !parentAlive(Paths.mariadbPid, "mariadbd") && Paths.mariadbPid.isFile) {
+                    onUnexpectedDeath("MariaDB", "pid gone (noticed by monitor)")
+                }
+                if (apache == State.RUNNING && !parentAlive(Paths.httpdPid, "httpd") && Paths.httpdPid.isFile) {
+                    onUnexpectedDeath("Apache", "pid gone (noticed by monitor)")
+                }
+                if (++tick % 12 == 0) event("heartbeat " + heartbeatInfo())
+            }
+        }.apply { isDaemon = true; name = "stack-monitor" }.start()
+    }
+
+    private fun heartbeatInfo(): String {
+        val ctx = appContext ?: return ""
+        val importance = try {
+            ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
+        } catch (_: Exception) { -1 }
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return "apache=$apache db=$database importance=$importance interactive=${pm.isInteractive} " +
+            "idle=${pm.isDeviceIdleMode} powersave=${pm.isPowerSaveMode}"
+    }
+
+    /** oom_score_adj and cgroup of a daemon right after start: explains lmkd/OEM kill order. */
+    private fun logProc(name: String, pidFile: File) {
+        val pid = pidFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: return
+        fun read(f: String) = try { File("/proc/$pid/$f").readText().trim().lineSequence().firstOrNull().orEmpty() } catch (_: Exception) { "?" }
+        event("$name pid=$pid oom_score_adj=${read("oom_score_adj")} cgroup=${read("cgroup")}")
+    }
+
+    private fun parentAlive(pidFile: File, cmdName: String): Boolean {
+        val pid = pidFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: return false
+        return File("/proc/$pid").exists() && looksLikeDaemon(pid, if (cmdName == "httpd") "Apache" else "MariaDB")
+    }
+
+    /** SIGKILL every httpd of ours (identified by our config path); used for orphaned workers. */
+    private fun killStrayHttpd() {
+        val me = android.os.Process.myPid()
+        File("/proc").listFiles { f -> f.name.all(Char::isDigit) }.orEmpty().forEach { d ->
+            val pid = d.name.toInt()
+            if (pid == me) return@forEach
+            val cmd = try { File(d, "cmdline").readText() } catch (_: Exception) { return@forEach }
+            if (cmd.contains(Paths.HTTPD_CONF)) {
+                try { Os.kill(pid, OsConstants.SIGKILL) } catch (_: Exception) {}
+            }
+        }
     }
 
     fun lastLines(path: String, n: Int): String {

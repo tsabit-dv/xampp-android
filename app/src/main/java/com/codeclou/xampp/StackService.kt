@@ -5,7 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
@@ -16,6 +18,23 @@ import androidx.core.app.NotificationCompat
 class StackService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            Stack.event("system broadcast ${intent.action?.substringAfterLast('.')}")
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(screenReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        })
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,6 +57,7 @@ class StackService : Service() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         releaseWakeLock()
         super.onDestroy()
     }
