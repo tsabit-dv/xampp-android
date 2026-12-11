@@ -1,11 +1,15 @@
 package com.codeclou.xampp
 
+import android.app.ActivityManager
+import android.app.usage.UsageStatsManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.text.SimpleDateFormat
@@ -139,6 +143,8 @@ free space in files dir: ${File(Paths.FILES).usableSpace / 1_000_000} MB
             section("php -v", run(listOf("${Paths.PREFIX}/bin/php", "-v")))
         }
 
+        section("Why might Android kill us?", diagnostics(context))
+
         listOf(
             "app.log" to Paths.APP_LOG,
             "install-db.out" to "${Paths.LOGS}/install-db.out",
@@ -152,6 +158,46 @@ free space in files dir: ${File(Paths.FILES).usableSpace / 1_000_000} MB
 
         section("httpd.conf", readFile(Paths.HTTPD_CONF))
         section("my.cnf", readFile(Paths.MY_CNF))
+        return sb.toString()
+    }
+
+    /** Process/standby/memory facts that explain SIGKILLs from the system. */
+    private fun diagnostics(context: Context): String {
+        val sb = StringBuilder()
+        fun line(label: String, block: () -> Any?) {
+            sb.append(label).append(": ").append(try { block() } catch (e: Throwable) { "n/a (${e.javaClass.simpleName})" }).append('\n')
+        }
+        line("ignoring battery optimizations") {
+            (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
+        }
+        line("notifications enabled") { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+        line("process importance (100=fg, 125=fg service, 400=cached)") {
+            ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            line("standby bucket (10 active, 20 working, 30 frequent, 40 rare, 45 restricted)") {
+                (context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager).appStandbyBucket
+            }
+        }
+        line("meminfo") { File("/proc/meminfo").readLines().take(4).joinToString(" | ") }
+        if (Build.VERSION.SDK_INT >= 30) {
+            line("recent exits of the app process") {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                am.getHistoricalProcessExitReasons(context.packageName, 0, 5).joinToString("\n  ", prefix = "\n  ") {
+                    "${Date(it.timestamp)} reason=${it.reason} status=${it.status} importance=${it.importance} ${it.description.orEmpty()}"
+                }.ifBlank { "(none)" }
+            }
+        }
+        line("our processes") {
+            File("/proc").listFiles { f -> f.name.all(Char::isDigit) }.orEmpty().sortedBy { it.name.toInt() }.mapNotNull { d ->
+                try {
+                    val cmd = File(d, "cmdline").readText().replace('\u0000', ' ').trim().takeLast(70)
+                    "${d.name}:$cmd"
+                } catch (_: Exception) {
+                    null
+                }
+            }.joinToString("\n  ", prefix = "\n  ")
+        }
         return sb.toString()
     }
 

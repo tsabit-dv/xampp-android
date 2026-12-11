@@ -47,6 +47,7 @@ object Stack {
     }
 
     fun stopAll(onDone: () -> Unit = {}) {
+        event("stopAll requested")
         worker.execute {
             try {
                 stopApache()
@@ -88,11 +89,13 @@ object Stack {
         if (!File(Paths.MYSQL_DATA, "mysql").isDirectory) initDatabase()
 
         message = "Starting MariaDB…"
+        event("start MariaDB")
         val proc = spawn("mariadbd", listOf("${Paths.PREFIX}/bin/mariadbd", "--defaults-file=${Paths.MY_CNF}"))
         dbProc = proc
         val ok = waitFor(90_000, proc) { File(Paths.SOCKET).exists() && isPortOpen(Paths.DB_PORT) }
         if (ok) {
             database = State.RUNNING
+            event("MariaDB ready")
             watch("MariaDB", proc, { database == State.RUNNING && dbProc === proc }) { database = State.ERROR }
         } else {
             database = State.ERROR
@@ -128,7 +131,7 @@ object Stack {
     private fun stopDatabase() {
         if (database == State.STOPPED) return
         database = State.STOPPING
-        terminate(dbProc, Paths.mariadbPid, 30)
+        terminate("MariaDB", dbProc, Paths.mariadbPid, 30)
         dbProc = null
         database = State.STOPPED
     }
@@ -142,10 +145,12 @@ object Stack {
         }
         apache = State.STARTING
         message = "Starting Apache…"
+        event("start Apache")
         val proc = spawn("httpd", listOf("${Paths.PREFIX}/bin/httpd", "-f", Paths.HTTPD_CONF, "-D", "FOREGROUND"))
         apacheProc = proc
         if (waitFor(20_000, proc) { isPortOpen(Paths.HTTP_PORT) }) {
             apache = State.RUNNING
+            event("Apache ready")
             watch("Apache", proc, { apache == State.RUNNING && apacheProc === proc }) { apache = State.ERROR }
         } else {
             apache = State.ERROR
@@ -158,7 +163,7 @@ object Stack {
     private fun stopApache() {
         if (apache == State.STOPPED) return
         apache = State.STOPPING
-        terminate(apacheProc, Paths.httpdPid, 15)
+        terminate("Apache", apacheProc, Paths.httpdPid, 15)
         apacheProc = null
         apache = State.STOPPED
     }
@@ -185,20 +190,52 @@ object Stack {
         return false
     }
 
-    private fun terminate(proc: Process?, pidFile: File, graceSeconds: Long) {
-        if (proc != null && proc.isAlive) {
-            proc.destroy() // SIGTERM
-            if (!proc.waitFor(graceSeconds, TimeUnit.SECONDS)) proc.destroyForcibly()
-            return
-        }
-        // Daemon left over from a previous app process: stop it via its pid file.
-        val pid = pidFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull() ?: return
-        try {
-            Os.kill(pid, OsConstants.SIGTERM)
-        } catch (_: Exception) {
+    /**
+     * Graceful stop. Process.destroy() is SIGKILL on Android (MariaDB then needs crash recovery
+     * and Apache's prefork children are orphaned), so signal the pid from the daemon's own pid
+     * file with SIGTERM, wait, and only then escalate to SIGKILL.
+     */
+    private fun terminate(name: String, proc: Process?, pidFile: File, graceSeconds: Long) {
+        val pid = pidFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+            ?.takeIf { looksLikeDaemon(it, name) }
+        event("stop $name requested (pid=$pid, handleAlive=${proc?.isAlive})")
+        if (pid != null) {
+            try {
+                Os.kill(pid, OsConstants.SIGTERM)
+            } catch (e: Exception) {
+                event("SIGTERM to $pid failed: $e")
+            }
+        } else if (proc != null && proc.isAlive) {
+            proc.destroy()
         }
         val deadline = System.currentTimeMillis() + graceSeconds * 1000
-        while (System.currentTimeMillis() < deadline && pidFile.exists()) Thread.sleep(200)
+        while (System.currentTimeMillis() < deadline && (proc?.isAlive == true || (pid != null && File("/proc/$pid").exists()))) {
+            Thread.sleep(200)
+        }
+        if (proc?.isAlive == true || (pid != null && File("/proc/$pid").exists())) {
+            event("$name did not stop within ${graceSeconds}s, sending SIGKILL")
+            try { if (pid != null) Os.kill(pid, OsConstants.SIGKILL) } catch (_: Exception) {}
+            proc?.destroyForcibly()
+        }
+        event("stop $name done")
+    }
+
+    /** Guards against a stale pid file pointing at an unrelated process of our own uid. */
+    private fun looksLikeDaemon(pid: Int, name: String): Boolean = try {
+        val want = if (name == "Apache") "httpd" else "mariadbd"
+        File("/proc/$pid/cmdline").readText().contains(want)
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Timestamped lifecycle line in app.log, included in every saved report. */
+    fun event(msg: String) {
+        try {
+            File(Paths.LOGS).mkdirs()
+            val t = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            File(Paths.APP_LOG).appendText("$t $msg\n")
+        } catch (_: Exception) {
+        }
     }
 
     private fun isPortOpen(port: Int): Boolean = try {
@@ -229,7 +266,9 @@ object Stack {
     private fun watch(name: String, proc: Process, stillExpected: () -> Boolean, markDead: () -> Unit) {
         Thread {
             val code = proc.waitFor()
-            if (stillExpected()) {
+            val unexpected = stillExpected()
+            event("$name process exited code=$code unexpected=$unexpected")
+            if (unexpected) {
                 markDead()
                 reportError("$name stopped unexpectedly (exit code $code)")
             }
