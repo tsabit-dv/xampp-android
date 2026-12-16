@@ -1,0 +1,108 @@
+name: build-apk
+
+# Builds the debug APK in the cloud. The arm64 rootfs is cached as a release
+# asset (tag rootfs-arm64-v8a); the first run assembles it from the deb
+# artifacts of a build-packages run, which GitHub deletes after 14 days.
+on:
+  workflow_dispatch:
+    inputs:
+      packages_run_id:
+        description: build-packages run to take debs from when the rootfs release is missing or rebuild is set
+        default: "48725725081"
+      rebuild_rootfs:
+        description: Rebuild the rootfs from debs even if the release asset exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  ROOTFS_TAG: rootfs-arm64-v8a
+  ROOTFS_ASSET: app/src/main/assets/rootfs-arm64-v8a.bin
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch cached rootfs
+        id: cached
+        if: ${{ !inputs.rebuild_rootfs }}
+        run: |
+          mkdir -p "$(dirname "$ROOTFS_ASSET")"
+          if gh release download "$ROOTFS_TAG" -p rootfs-arm64-v8a.bin -O "$ROOTFS_ASSET" 2>/dev/null; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            ls -la "$ROOTFS_ASSET"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Reruns leave several artifacts with the same name; the largest one is
+      # the complete build (failed attempts upload partial output).
+      - name: Download debs
+        if: ${{ steps.cached.outputs.hit != 'true' }}
+        run: |
+          mkdir -p work/debs
+          gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.packages_run_id }}/artifacts?per_page=100" \
+            --jq '.artifacts | map(select(.name | startswith("debs-aarch64-"))) | group_by(.name)[] | max_by(.size_in_bytes) | "\(.id) \(.name)"' |
+          while read -r id name; do
+            dir="work/debs/${name#debs-}"
+            mkdir -p "$dir"
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "/tmp/$name.zip"
+            unzip -q -o "/tmp/$name.zip" -d /tmp/"$name"
+            tar -C "$dir" -xf /tmp/"$name"/*.tar
+            rm -rf "/tmp/$name.zip" /tmp/"$name"
+            echo "$name: $(ls "$dir" | wc -l) debs"
+          done
+
+      - name: Build rootfs
+        if: ${{ steps.cached.outputs.hit != 'true' }}
+        run: |
+          python3 scripts/build_rootfs.py --abi arm64-v8a --termux-arch aarch64 \
+            --debs work/debs --out "$ROOTFS_ASSET"
+          rm -rf work/debs
+
+      - name: Publish rootfs release asset
+        if: ${{ steps.cached.outputs.hit != 'true' }}
+        run: |
+          cp "$ROOTFS_ASSET" rootfs-arm64-v8a.bin
+          gh release view "$ROOTFS_TAG" >/dev/null 2>&1 ||
+            gh release create "$ROOTFS_TAG" --title "rootfs arm64-v8a" \
+              --notes "Prebuilt usr/ rootfs used by build-apk (from build-packages run ${{ inputs.packages_run_id }})." --prerelease
+          gh release upload "$ROOTFS_TAG" rootfs-arm64-v8a.bin --clobber
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Same debug key as local builds, so the APK installs as an update.
+      - name: Restore debug keystore
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::DEBUG_KEYSTORE_B64 not set, APK gets a fresh debug key (uninstall needed on the phone)"
+          fi
+
+      - name: Build APK
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          ver=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/XamppAndroid-$ver-debug.apk"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: dist/*.apk
+          retention-days: 14

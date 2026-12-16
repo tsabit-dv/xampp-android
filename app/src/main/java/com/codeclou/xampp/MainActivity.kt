@@ -7,6 +7,7 @@ import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -15,6 +16,7 @@ import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.ColorRes
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -40,9 +42,6 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         val ver = packageManager.getPackageInfo(packageName, 0).let { "v${it.versionName} (build ${it.versionCode})" }
         binding.tvVersion.text = "for Android · $ver"
-        binding.tvInfo.text = "Document root\n${Paths.HTDOCS}\n\n" +
-            "MariaDB user: root, no password\nListening on this device only (loopback)\n\n" +
-            "Tip: keep the app open while you use the servers. Some phones pause background apps."
 
         binding.btnApache.setOnClickListener {
             if (Stack.apache == State.RUNNING) Stack.stopApacheOnly()
@@ -71,18 +70,57 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        // Android 8/9 cannot write to Download without this; Android 10+ does not need it.
-        if (Build.VERSION.SDK_INT < 29 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
-        }
+        if (!hasStorageAccess()) askStorageAccess()
     }
 
     override fun onResume() {
         super.onResume()
         Stack.event("activity resumed")
+        val htdocs = Paths.htdocs()
+        binding.tvInfo.text = "Document root\n$htdocs\n" +
+            (if (htdocs == Paths.SHARED_HTDOCS) "Edit it with any file manager (folder \"htdocs\" next to Documents)\n\n"
+            else "Internal folder: allow file access to move it to ${Paths.SHARED_HTDOCS}\n\n") +
+            "MariaDB user: root, no password\nListening on this device only (loopback)\n\n" +
+            "Tip: keep the app open while you use the servers. Some phones pause background apps."
+        // Access was just granted while Apache was serving the internal folder.
+        if (Stack.apache == State.RUNNING && ConfigWriter.docRoot.isNotEmpty() && ConfigWriter.docRoot != htdocs) {
+            Stack.restartApache(this)
+        }
         handler.post(ticker)
+    }
+
+    private fun hasStorageAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private fun askStorageAccess() {
+        AlertDialog.Builder(this)
+            .setTitle("Allow file access")
+            .setMessage(
+                "Your website files (htdocs) go to ${Paths.SHARED_HTDOCS}, next to Documents and Download, " +
+                    "so you can edit them with any file manager.\n\n" +
+                    "Without this permission they stay in the app's private folder."
+            )
+            .setPositiveButton("Allow") { _, _ -> requestStorageAccess() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val perApp = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+            try {
+                startActivity(perApp)
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                1,
+            )
+        }
     }
 
     override fun onPause() {

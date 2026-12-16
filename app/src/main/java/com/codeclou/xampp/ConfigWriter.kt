@@ -12,9 +12,14 @@ import java.util.TimeZone
  */
 object ConfigWriter {
 
+    /** Document root used by the last writeAll(), so the UI can tell when Apache needs a restart. */
+    @Volatile var docRoot = ""
+        private set
+
     fun writeAll() {
+        val htdocs = Paths.htdocs()
         listOf(
-            Paths.HOME, Paths.HTDOCS, Paths.CONF, Paths.LOGS, Paths.TMP,
+            Paths.HOME, Paths.INTERNAL_HTDOCS, Paths.CONF, Paths.LOGS, Paths.TMP,
             "${Paths.PREFIX}/var/run/apache2", "${Paths.PREFIX}/var/log/apache2",
             "${Paths.PREFIX}/var/lib/phpmyadmin/tmp", "${Paths.PREFIX}/var/lib/phpmyadmin/sessions",
             "${Paths.PREFIX}/var/lib/phpmyadmin/uploads", "${Paths.PREFIX}/etc/phpmyadmin",
@@ -22,14 +27,25 @@ object ConfigWriter {
         // The socket path must stay short (sun_path limit is 108 bytes); TMP is well below that.
         Os.chmod(Paths.TMP, 0b111_000_000)
 
-        File(Paths.HTTPD_CONF).writeText(httpdConf())
+        if (htdocs == Paths.SHARED_HTDOCS) migrateInternalHtdocs()
+
+        File(Paths.HTTPD_CONF).writeText(httpdConf(htdocs))
         File(Paths.PHP_INI).writeText(phpIni())
         File(Paths.MY_CNF).writeText(myCnf())
         File(Paths.PMA_CONFIG).writeText(phpMyAdminConfig())
-        writeWelcomePage()
+        writeWelcomePage(htdocs)
+        docRoot = htdocs
     }
 
-    private fun httpdConf(): String {
+    /** One-time copy of a site built before the move, so nothing is lost. The internal copy stays as a backup. */
+    private fun migrateInternalHtdocs() {
+        val shared = File(Paths.SHARED_HTDOCS)
+        val internal = File(Paths.INTERNAL_HTDOCS)
+        if (shared.list()?.isNotEmpty() == true || internal.list()?.isNotEmpty() != true) return
+        internal.copyRecursively(shared, overwrite = false)
+    }
+
+    private fun httpdConf(htdocs: String): String {
         val p = Paths.PREFIX
         return """
 ServerRoot "$p"
@@ -57,6 +73,8 @@ MaxKeepAliveRequests 200
 KeepAliveTimeout 1
 HostnameLookups Off
 EnableSendfile Off
+# The shared document root is a FUSE mount; read files instead of mapping them.
+EnableMMAP Off
 
 LoadModule authn_file_module libexec/apache2/mod_authn_file.so
 LoadModule authn_core_module libexec/apache2/mod_authn_core.so
@@ -86,8 +104,8 @@ LoadModule php_module libexec/apache2/libphp.so
     Require all denied
 </Directory>
 
-DocumentRoot "${Paths.HTDOCS}"
-<Directory "${Paths.HTDOCS}">
+DocumentRoot "$htdocs"
+<Directory "$htdocs">
     Options Indexes FollowSymLinks
     AllowOverride All
     Require all granted
@@ -142,7 +160,8 @@ opcache.enable = 1
 opcache.memory_consumption = 64
 opcache.interned_strings_buffer = 8
 opcache.max_accelerated_files = 10000
-opcache.revalidate_freq = 10
+; 0 = check file timestamps on every request, so edits from a file manager show up at once
+opcache.revalidate_freq = 0
 
 [Date]
 date.timezone = "$tz"
@@ -206,9 +225,9 @@ ${'$'}cfg['VersionCheck'] = false;
 """.trimStart()
     }
 
-    private fun writeWelcomePage() {
-        val htdocs = File(Paths.HTDOCS)
-        if (htdocs.list()?.isNotEmpty() == true) return
+    private fun writeWelcomePage(dir: String) {
+        val htdocs = File(dir)
+        if (htdocs.list()?.any { !it.startsWith(".") } == true) return
         File(htdocs, "index.php").writeText(
             """
 <!doctype html>

@@ -12,7 +12,10 @@ object Paths {
     const val PREFIX = "$FILES/usr"
 
     const val HOME = "$FILES/home"
-    const val HTDOCS = "$FILES/htdocs"
+    /** Fallback document root, used until the user grants storage access. */
+    const val INTERNAL_HTDOCS = "$FILES/htdocs"
+    /** Document root next to Documents/Download, so any file manager can edit the site. */
+    const val SHARED_HTDOCS = "/storage/emulated/0/htdocs"
     const val MYSQL_DATA = "$FILES/mysql-data"
     const val CONF = "$FILES/conf"
     const val LOGS = "$FILES/logs"
@@ -32,6 +35,22 @@ object Paths {
     const val APACHE_ERROR_LOG = "$PREFIX/var/log/apache2/error_log"
     const val DB_ERROR_LOG = "$LOGS/mariadb-error.log"
     const val APP_LOG = "$LOGS/app.log"
+
+    /**
+     * The document root Apache should serve: shared storage when the app can write there
+     * (All files access on Android 11+, storage permission before that), otherwise internal.
+     */
+    fun htdocs(): String = if (sharedStorageWritable()) SHARED_HTDOCS else INTERNAL_HTDOCS
+
+    fun sharedStorageWritable(): Boolean = try {
+        val dir = File(SHARED_HTDOCS)
+        dir.mkdirs()
+        val probe = File(dir, ".xampp-probe")
+        probe.writeText("ok")
+        probe.delete()
+    } catch (e: Exception) {
+        false
+    }
 
     val httpdPid get() = File("$RUN/apache2/httpd.pid")
     val mariadbPid get() = File("$TMP/mysqld.pid")

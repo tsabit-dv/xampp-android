@@ -82,6 +82,14 @@ object Stack {
         if (database == State.RUNNING) message = ""
     }
 
+    /** Picks up a new document root (e.g. right after storage access was granted). */
+    fun restartApache(context: Context) = runOnWorker(context) {
+        event("restart Apache for document root ${Paths.htdocs()}")
+        stopApache()
+        ensureReady(it)
+        startApache()
+    }
+
     fun stopApacheOnly() {
         event("stop Apache only requested")
         runOnWorker(null) { stopApache(); stopServiceIfIdle() }
